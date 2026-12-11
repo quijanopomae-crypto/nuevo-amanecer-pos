@@ -826,7 +826,7 @@ function labCategorySummary(client, category) {
   function naV2StoredWrite(d) { try { if (d) root.localStorage.setItem(NA_V2_DRAFT_KEY, JSON.stringify(d)); else root.localStorage.removeItem(NA_V2_DRAFT_KEY); } catch (_) {} }
   var naV2Restoring = false, naV2StaleWarned = '';
   // Códigos del puente en los que NO salió nada al servidor: el borrador vuelve a ser editable.
-  var NA_V2_LOCAL_CODES = /^(CANONICAL_PAYMENT_DISABLED|CANONICAL_PAYMENT_BUSY|INVALID_BATCH_\w+|EMPTY_BATCH|CANONICAL_OFFLINE|BATCH_REFERENCE_ALREADY_USED|BATCH_CREDIT_BALANCE_CHANGED|BATCH_CASH_SESSION_REQUIRED|PRIOR_CANONICAL_PAYMENT_CONFIRMED)$/;
+  var NA_V2_LOCAL_CODES = /^(CANONICAL_PAYMENT_DISABLED|CANONICAL_PAYMENT_BUSY|INVALID_BATCH_\w+|EMPTY_BATCH|CANONICAL_OFFLINE|BATCH_REFERENCE_ALREADY_USED|BATCH_CREDIT_BALANCE_CHANGED|BATCH_CASH_SESSION_REQUIRED)$/;
   function naV2PendingBatch() {
     try { var c = root.NuevoAmanecerCanonical, p = c && c.pendingSnapshot && c.pendingSnapshot(); return p && p.command === 'payment.batch' ? p : null; } catch (_) { return null; }
   }
@@ -1430,8 +1430,14 @@ function labCategorySummary(client, category) {
       try {
         await canon.resumePaymentBatch(prior.batch);
         naV2DraftSkip = true; naV2DraftClear();
-        try { if (typeof canon.refresh === 'function') await canon.refresh(); } catch (_) {}
-        if (typeof toast === 'function') toast('El abono anterior ya quedó registrado. No se cobró dos veces.','success');
+        try {
+          if (typeof canon.refreshAfterPayment === 'function') await canon.refreshAfterPayment();
+          else if (typeof canon.refresh === 'function') await canon.refresh();
+          if (typeof toast === 'function') toast('El abono anterior ya quedó registrado. No se cobró dos veces. El nuevo cobro no se envió.','success');
+        } catch (_) {
+          if (typeof toast === 'function') toast('Abono anterior confirmado; saldo pendiente de actualizar. NO repitas el cobro.','warning');
+        }
+        labRenderRoute('replace');
         return true;
       } catch (error) {
         var msg = String(error && error.message || error || '');
@@ -1461,6 +1467,14 @@ function labCategorySummary(client, category) {
         payment_method:state.method,
         reference:state.reference
       });
+      if (result && result.recovered) {
+        // A recovered ACK belongs to an earlier intent, not the amount in this form.
+        // Clear the submitted form rather than inviting a second click.
+        naV2DraftSkip = true;
+        naV2DraftClear();
+        labRenderRoute('replace');
+        return false;
+      }
       if (result && result.completed_count > 0) {
         naV2DraftSkip = true;
         naV2DraftClear();
@@ -2531,10 +2545,10 @@ function labCreditDisplayMoment(cr, fallbackDate) {
   });
 
   root.addEventListener('na:canonical-updated',function(){setTimeout(function(){
-    labReconcilePaymentReceiptOverlays();
+    var reconciled = labReconcilePaymentReceiptOverlays();
     naBindRuntime(); naEnhanceClientCards(); naSyncClientLoadingUi();
     naRefreshClientDebtFilter();
-    if ((labBatchAwaitingReconcile || labPaymentReceiptOverlays.size) && labClientScreenState && labClientScreenState.clientId) {
+    if ((labBatchAwaitingReconcile || labPaymentReceiptOverlays.size || reconciled) && labClientScreenState && labClientScreenState.clientId) {
       labBatchAwaitingReconcile = false;
       labRenderRoute('replace');
     }
