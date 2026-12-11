@@ -586,3 +586,39 @@ for (const amountCents of [100,200,300]) test('batch confirmation projects once 
   assert.equal(balance.textContent,'S/ '+(660.70-amountCents/100).toFixed(2));
   assert.equal(status.textContent,amountCents===300?'Pagado ✓':'Abono confirmado ✓');
 });
+
+test('P0: post-payment read barrier drains a pre-ACK read and discards prefetched data',async()=>{
+  const start=canonicalClient.indexOf('  async function refreshAfterPayment() {');
+  const end=canonicalClient.indexOf('  function snapshot()',start);
+  assert.ok(start>=0&&end>start);
+  let resolveOld;
+  const old=new Promise(resolve=>{resolveOld=resolve;});
+  const calls=[];
+  const ctx={loading:old,bootPrefetch:{status:'old-status',accounts:'old-accounts'},
+    discardRead(x){calls.push(x);},
+    refresh(){calls.push('refresh');return 'fresh';},
+    async refreshFull(){calls.push('drain');await old;calls.push('fresh-full');return 'fresh';}};
+  vm.createContext(ctx);
+  vm.runInContext(canonicalClient.slice(start,end),ctx);
+  const reading=ctx.refreshAfterPayment();
+  assert.deepEqual(calls,['old-status','old-accounts','drain']);
+  assert.equal(ctx.bootPrefetch,null);
+  resolveOld();
+  assert.equal(await reading,'fresh');
+  assert.deepEqual(calls,['old-status','old-accounts','drain','fresh-full']);
+  ctx.loading=null;
+  assert.equal(await ctx.refreshAfterPayment(),'fresh');
+  assert.equal(calls.at(-1),'refresh');
+});
+
+test('P0: recovery cannot restore the previously submitted draft as a new payment',()=>{
+  const start=source.indexOf('      if (result && result.recovered) {');
+  const end=source.indexOf('      if (result && result.completed_count > 0)',start);
+  assert.ok(start>=0&&end>start);
+  const block=source.slice(start,end);
+  assert.match(block,/naV2DraftSkip = true/);
+  assert.match(block,/naV2DraftClear\(\)/);
+  assert.match(block,/labRenderRoute\('replace'\)/);
+  assert.match(block,/return false/);
+  assert.doesNotMatch(source.match(/var NA_V2_LOCAL_CODES = [^\n]+/)[0],/PRIOR_CANONICAL_PAYMENT_CONFIRMED/);
+});
