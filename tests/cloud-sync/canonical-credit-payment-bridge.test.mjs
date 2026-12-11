@@ -60,6 +60,7 @@ function harness(options={}){
       if(options.refreshErrorAt===refreshCount)throw new Error('CANONICAL_REFRESH_FAILED');
       if(postRefreshGate && refreshCount===2) await postRefreshGate;
     },
+    ...(options.usePostPaymentRefresh ? {async refreshAfterPayment(){calls.push(['refreshAfterPayment']); if(options.postPaymentRefreshError)throw new Error('CANONICAL_REFRESH_FAILED');}} : {}),
     legacySnapshot(){calls.push(['snapshot']);return JSON.parse(JSON.stringify(snapshot));},
     pendingSnapshot(){return pending?JSON.parse(JSON.stringify(pending)):null;},
     async retryPending(){
@@ -468,4 +469,29 @@ test('batch resolves one lost ACK by replaying the same pending operation before
   assert.equal(h.calls.filter(x=>x[0]==='retryPending').length,1,'only one replay of the same operation is allowed');
   assert.equal(h.calls.filter(x=>x[0]==='createPayment').length,2,'second createPayment belongs only to the second credit');
   assert.equal(result.completed_count,2);
+});
+
+test('P0: confirmed batch uses the post-payment read barrier instead of reusing a pre-payment refresh',async()=>{
+  const h=harness({currentSnapshot:true,usePostPaymentRefresh:true,applyPayments:true});
+  const result=await h.context.NuevoAmanecerCanonicalCreditPaymentBridge.confirmBatch({
+    allocations:[{credit_id:'CR-1',amount_cents:1000}],payment_method:'efectivo'
+  });
+  assert.equal(result.ok,true);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.calls.filter(x=>x[0]==='createPaymentBatch').length,1);
+  assert.equal(h.calls.filter(x=>x[0]==='refreshAfterPayment').length,1);
+  assert.equal(h.calls.filter(x=>x[0]==='refresh').length,0);
+});
+
+test('P0: prior ACK remains confirmed even when the fresh read fails; no new charge',async()=>{
+  const h=harness({currentSnapshot:true,usePostPaymentRefresh:true,postPaymentRefreshError:true,
+    pending:{command:'payment.create',payload:{operation_id:'OLD',credit_id:'CR-1',amount_cents:500,payment_method:'efectivo'}}});
+  const result=await h.context.NuevoAmanecerCanonicalCreditPaymentBridge.confirmBatch({
+    allocations:[{credit_id:'CR-1',amount_cents:1000}],payment_method:'efectivo'
+  });
+  assert.equal(result.recovered,true);
+  assert.equal(result.completed_count,0);
+  assert.equal(h.calls.filter(x=>x[0]==='retryPending').length,1);
+  assert.equal(h.calls.filter(x=>x[0]==='createPaymentBatch').length,0);
+  assert.ok(h.calls.some(x=>x[0]==='toast'&&/nuevo cobro no se envió/.test(x[1])));
 });

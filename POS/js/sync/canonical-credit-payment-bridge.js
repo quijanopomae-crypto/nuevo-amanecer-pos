@@ -57,12 +57,13 @@
     else root.document.getElementById('mPagoCred')?.classList.remove('open');
   }
 
-  async function refreshCanonical() {
+  async function refreshCanonical(afterPayment) {
     var client = api();
     if (!client || typeof client.refresh !== 'function' || typeof client.legacySnapshot !== 'function') {
       throw new Error('CANONICAL_CLIENT_UNAVAILABLE');
     }
-    await client.refresh();
+    if (afterPayment && typeof client.refreshAfterPayment === 'function') await client.refreshAfterPayment();
+    else await client.refresh();
     return client.legacySnapshot();
   }
 
@@ -135,7 +136,7 @@
     var operation = clean(receipt && receipt.operation_id);
     var amount = typeof amountCents === 'number' ? ' de S/ ' + (amountCents / 100).toFixed(2) : '';
     Promise.resolve()
-      .then(refreshCanonical)
+      .then(function () { return refreshCanonical(true); })
       .catch(function (error) {
         notify('Pago CANON' + amount + ' CONFIRMADO (operación ' + operation + '). No se pudo actualizar la vista: ' +
           clean(error && error.message) + '. NO repitas el pago; recarga la pantalla para ver el saldo.', 'success');
@@ -589,7 +590,7 @@
   }
 
   function reconcileBatchAfterCommit(requestedCents, completedCount) {
-    Promise.resolve().then(refreshCanonical).catch(function (error) {
+    Promise.resolve().then(function () { return refreshCanonical(true); }).catch(function (error) {
       notify('Cobro múltiple CANON CONFIRMADO por S/ ' + (requestedCents / 100).toFixed(2) +
         ' en ' + completedCount + (completedCount === 1 ? ' deuda. ' : ' deudas. ') +
         'No se pudo actualizar la vista todavía: ' + clean(error && error.message) +
@@ -680,7 +681,6 @@
         busy = true;
         try {
           await client.retryPending();
-          await refreshCanonical();
         } catch (error) {
           var recoveryWhy = describePendingFailure(error);
           await releaseDefinitiveRejection(client);
@@ -688,7 +688,13 @@
         } finally {
           busy = false;
         }
-        notify('El pago anterior ya quedó confirmado. Saldos actualizados; revisa el monto y pulsa Registrar pago.', 'success');
+        // Recovery confirms only the old intent, never the amount just entered.
+        try {
+          await refreshCanonical(true);
+          notify('El pago anterior ya quedó confirmado. Saldos actualizados. El nuevo cobro no se envió; revisa el historial antes de registrar otro.', 'success');
+        } catch (_) {
+          notify('El pago anterior está confirmado, pero el saldo no se pudo actualizar. El nuevo cobro no se envió. NO repitas el abono.', 'warning');
+        }
         return {
           ok:false,
           partial:false,
@@ -857,7 +863,7 @@
         // createPayment marks the canonical replica stale. Refresh before the
         // next allocation so its revision and cash state are current.
         try {
-          snapshot = await refreshCanonical();
+          snapshot = await refreshCanonical(true);
         } catch (refreshError) {
           if (index < allocations.length - 1) {
             return batchFailure('La última asignación quedó confirmada, pero no se pudo refrescar CANON para continuar. Recarga y cobra solo el saldo restante.',

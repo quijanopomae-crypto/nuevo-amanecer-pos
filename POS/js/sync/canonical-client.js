@@ -1102,6 +1102,16 @@
     forceFullRead = true; afterCommit = null;
     try { return await refresh(); } catch (error) { forceFullRead = true; throw error; }
   }
+  // A payment ACK must never reuse a GET started before that payment.
+  // Keep the fast targeted path when there is no earlier read to drain.
+  async function refreshAfterPayment() {
+    var hadInflight = !!loading;
+    if (bootPrefetch) {
+      discardRead(bootPrefetch.status); discardRead(bootPrefetch.accounts); bootPrefetch = null;
+    }
+    if (hadInflight) return refreshFull();
+    return refresh();
+  }
   function snapshot() { return copy(data || { products: [], customers: [], credits: [], payments: [], creditAccounts: [], sales: [], saleItems: [], inventoryMovements: [], cashMovements: [], cashSessions: [], financialEvents: [], expenses: [] }); }
   // Lectura liviana para la franja de estado (cada 5 s): solo las sesiones de caja, no toda la réplica.
   function cashSessionsSnapshot() { return copy((data && data.cashSessions) || []); }
@@ -2773,7 +2783,7 @@
     root.addEventListener('storage', function (event) { if (!event || event.key === CREDENTIALS_KEY) maybeResendAfterLogin(); });
     root.addEventListener('online', function () { if (root.setTimeout) root.setTimeout(maybeResendAfterLogin, 1000); });
   }
-  root.NuevoAmanecerCanonical = Object.freeze({ CONTRACT: CONTRACT, enabled: enabled, configure: configure, refresh: refresh, refreshFull: refreshFull, resetForIdentityChange: resetForIdentityChange, prepareCommand: prepareCommand, snapshot: snapshot, cashSessionsSnapshot: cashSessionsSnapshot,
+  root.NuevoAmanecerCanonical = Object.freeze({ CONTRACT: CONTRACT, enabled: enabled, configure: configure, refresh: refresh, refreshFull: refreshFull, refreshAfterPayment: refreshAfterPayment, resetForIdentityChange: resetForIdentityChange, prepareCommand: prepareCommand, snapshot: snapshot, cashSessionsSnapshot: cashSessionsSnapshot,
     pendingSnapshot: pendingSnapshot, receiptSnapshot: receiptSnapshot, assertAction: assertAction, createSale: createSale, retryPending: retryPending, resumePaymentBatch: resumePaymentBatch, releaseRejectedCashClose: releaseRejectedCashClose, releaseUncommittedCashClose: releaseUncommittedCashClose, discardRejectedPayment: discardRejectedPayment, discardRejectedProduct: discardRejectedProduct, discardRejectedCustomer: discardRejectedCustomer, discardRejectedCustomerContact: discardRejectedCustomerContact, discardRejectedCustomerCreditPolicy: discardRejectedCustomerCreditPolicy, discardRejectedInventory: discardRejectedInventory, discardRejectedSale: discardRejectedSale, releaseRejectedSaleJournal: releaseRejectedSaleJournal, releaseIdentityHeldSaleJournal: releaseIdentityHeldSaleJournal, adoptSaleJournal: adoptSaleJournal, ledgerText: ledgerText, identityUpgradeAt: function () { var h = identityHistory(); return h && h.first ? h.first.at : null; }, resendAfterLogin: resendAfterLogin, sessionIdentity: sessionIdentity, identityVerdict: identityVerdict, identityTrustsLegacy: identityTrustsLegacy, identityCheck: function (stamp, hint) { return identityCheck(stamp, hint); }, heldOperations: heldOperations, describeHeld: describeHeld, approveHeldOperation: approveHeldOperation, receiptPayloadSnapshot: receiptPayloadSnapshot, releaseRejectedFinancial: releaseRejectedFinancial, settleStrandedFinancial: settleStrandedFinancial,
     createProduct: createProduct, updateProduct: updateProduct, createCustomer: createCustomer, setCustomerContact: setCustomerContact, setCustomerCreditPolicy: setCustomerCreditPolicy, adjustInventory: adjustInventory, createCreditAccount: createCreditAccount, createPayment: createPayment, createPaymentBatch: createPaymentBatch, openCash: openCash, closeCash: closeCash, createAdjustment: createAdjustment, createCompensation: createCompensation, createExpense: createExpense, updateExpense: function(input){return createCommand('expense.update',input);}, voidExpense: function(input){return createCommand('expense.void',input);},
     renderCredits: renderCredits, startPOS: startPOS, commandContext: function () { return commonPayload(); }, warm: warm, legacySnapshot: legacySnapshot, sourceState: sourceState, ping: ping, readProgress: function () { return copy(readProgress); } });
