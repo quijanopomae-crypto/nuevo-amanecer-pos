@@ -9,9 +9,9 @@
     'pageProximamente':true,'pageConfig':true
   });
   function isHome() { var p=doc.getElementById('pageMenu'); return !!(p && p.classList.contains('active')); }
-  // WORK is the primary visible Inicio for authenticated hosted CANON.
+  // WORK is the primary visible Inicio for authenticated hosted CANON on phones; desktop retains the original Inicio.
   // Keep the old pageMenu DOM behind WORK: canonical modules and read-only metrics need it.
-  // ?work=1 opts into local UI tests; ?work=0 must never expose the retired Inicio in production.
+  // ?work=1 opts into local UI tests; ?work=0 does not override the hosted mobile default.
   var hosted = !!(root.NA_HOSTED_CONFIG && root.NA_HOSTED_CONFIG.environment === 'production');
   var featureEnabled = hosted, temporarilyLegacy = false;
   try { if (new URLSearchParams(root.location.search).get('work') === '1') featureEnabled = true; } catch (_) {}
@@ -23,18 +23,23 @@
     try { return sessionReady() && !!(root.NA_ROLES && root.NA_ROLES.isOwner() === true); } catch (_) { return false; }
   }
   var parked = false; // WORK oculto (no cerrado): conserva la conversación y las tarjetas mientras se ve la ficha del POS
-  function syncButton() { if (launcher) launcher.hidden = !isHome() || (!!overlay && !parked) || !featureEnabled || !temporarilyLegacy; }
+  function desktopHome() {
+    return hosted && typeof root.matchMedia === 'function' && root.matchMedia('(min-width: 768px)').matches;
+  }
+  function syncButton() {
+    if (launcher) launcher.hidden = !sessionReady() || !isHome() || (!!overlay && !parked) || !featureEnabled || (!temporarilyLegacy && !desktopHome());
+  }
   var identity = null;
   function syncView() {
     var roles = root.NA_ROLES;
     var nextIdentity = sessionReady() && roles ? String(roles.role || 'unknown') + ':' + String(roles.deviceId || '') : null;
     if (identity !== nextIdentity) { identity = nextIdentity; close(); }
 
-    if (!isHome() || temporarilyLegacy || !featureEnabled || doc.getElementById('naRevoked')) releasePre();
+    if (!isHome() || desktopHome() || temporarilyLegacy || !featureEnabled || doc.getElementById('naRevoked')) releasePre();
     if (!sessionReady() || !isHome()) {
       temporarilyLegacy = false;
       if (overlay) close();
-    } else if (featureEnabled && !temporarilyLegacy && !overlay) {
+    } else if (featureEnabled && !desktopHome() && !temporarilyLegacy && !overlay) {
       open();
     }
     syncButton();
@@ -717,15 +722,15 @@
     if (!data || typeof data!=='object' || typeof data.type!=='string' || !data.type.startsWith('na-work:')) return;
     if (data.type==='na-work:reset') {resetConversation();return;}
     if (data.type==='na-work:close') {
-      // A stale cached WORK iframe must not reopen the retired Inicio in production.
-      if (hosted) return;
+      // A stale cached WORK iframe must not reopen the original Inicio on hosted phones.
+      if (hosted && !desktopHome()) return;
       temporarilyLegacy = true;close();return;
     }
     if (data.type==='na-work:metrics') {var first=initPayload();lastInit=JSON.stringify(first);respond(event.source,first);return;}
     if (data.type==='na-work:navigate') {
       var id=String(data.page||'');
       if (!allowedPages[id] || typeof root.goPage!=='function') return;
-      if (id === 'pageMenu') { if (!isHome()) root.goPage(id); return; }
+      if (id === 'pageMenu') { if (!isHome()) root.goPage(id); else if (desktopHome()) closeToPos(); return; }
       // The canonical navigation still checks the session/role before entering a page.
       var changed = root.goPage(id);
       if (changed !== false && !isHome()) close();
@@ -747,7 +752,7 @@
   function mount() {
     if (!doc.body || launcher) return;
     var style=doc.createElement('style');
-    style.textContent='#naWorkLauncher{position:fixed;right:17px;bottom:18px;z-index:27;border:0;border-radius:22px;background:linear-gradient(120deg,#073958,#0a90ae);color:white;font:750 14px/1 system-ui;padding:14px 18px;box-shadow:0 8px 24px #06345155;min-height:46px}#naWorkLauncher[hidden]{display:none!important}#naWorkOverlay{position:fixed;inset:0;z-index:10050;background:#f7fbff}#naWorkOverlay[hidden]{display:none!important}#naWorkOverlay iframe{display:block;width:100%;height:100%;border:0;background:#f7fbff}body.na-work-open{overflow:hidden}';
+    style.textContent='#naWorkLauncher{position:fixed;right:17px;bottom:18px;z-index:27;border:0;border-radius:22px;background:linear-gradient(120deg,#073958,#0a90ae);color:white;font:750 14px/1 system-ui;padding:14px 18px;box-shadow:0 8px 24px #06345155;min-height:46px}#naWorkLauncher[hidden]{display:none!important}#naWorkOverlay{position:fixed;inset:0;z-index:10050;background:#f7fbff}#naWorkOverlay[hidden]{display:none!important}#naWorkOverlay iframe{display:block;width:100%;height:100%;border:0;background:#f7fbff}body.na-work-open{overflow:hidden}@media(min-width:768px){#naWorkLauncher{right:88px}}';
     doc.head.appendChild(style);
     launcher=doc.createElement('button');
     launcher.id='naWorkLauncher';launcher.type='button';launcher.textContent='✦ WORK';
@@ -759,7 +764,7 @@
     root.addEventListener('pageshow', syncView);
     root.addEventListener('na:role', syncView);
     // Sin sesión confirmada WORK no se abre: tope para que el Inicio de siempre no quede oculto (index.html lo oculta mientras WORK abre).
-    if (!featureEnabled) releasePre(); else root.setTimeout(function () { if (!overlay) releasePre(); }, 3500);
+    if (!featureEnabled || desktopHome()) releasePre(); else root.setTimeout(function () { if (!overlay) releasePre(); }, 3500);
     syncView();
     // Refresh read-only figures from the POS DOM; does not query the backend or change data.
     root.addEventListener('na:canonical-updated', scheduleInit);
